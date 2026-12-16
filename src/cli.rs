@@ -1,12 +1,12 @@
 use std::{ffi::OsString, io, path::PathBuf};
 
-const DEFAULT_DEPTH: usize = 3;
+const DEFAULT_DEPTH: usize = 5;
 
 pub const HELP: &str = "Usage: nibmd [FILE | DIRECTORY]
        nibmd [--list] [--depth LEVELS] [--search QUERY] [DIRECTORY]
 
 With no path, browse Markdown files in the current directory.
-Directories are searched up to 3 levels deep by default. Depth 0 searches
+Directories are searched up to 5 levels deep by default. Depth 0 searches
 only the starting directory. Search matches relative paths (case-insensitive).
 
   -l, --list          Browse Markdown files
@@ -85,7 +85,7 @@ mod tests {
             parse([]).unwrap(),
             Launch::Browse {
                 root: ".".into(),
-                depth: 3,
+                depth: 5,
                 query: String::new()
             }
         );

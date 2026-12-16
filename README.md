@@ -16,7 +16,7 @@ Search for **NibMD** in your app menu. To run `nibmd notes.md` from a terminal, 
 
 ## Browse Markdown files
 
-Run `nibmd` to browse the current directory, or pass a directory such as `nibmd ~/Documents`. Use the arrow keys to select a file and Enter to open it. Type to filter by path. Press Esc in READ to return to the list.
+Run `nibmd` to browse the current directory, or pass a directory such as `nibmd ~/Documents`. Use `j` / `k` or the arrow keys to select a file and Enter to open it. Press `/` to filter by path. Press Esc in READ to return to the list.
 
 ```sh
 nibmd --list --depth 1 ~/Documents

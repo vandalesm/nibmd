@@ -1,6 +1,6 @@
 use gtk::{gdk, gio, glib, prelude::*};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     fs, io,
     path::{Path, PathBuf},
     rc::Rc,
@@ -73,6 +73,13 @@ pub fn focus_results(list: &gtk::ListView) -> bool {
     true
 }
 
+#[derive(Clone, Copy)]
+enum KeyPrefix {
+    Top,
+    Leader,
+    Quit,
+}
+
 pub struct Browser {
     pub layout: gtk::Box,
     pub list: gtk::ListView,
@@ -101,18 +108,26 @@ impl Browser {
         store.extend_from_slice(&files);
 
         let layout = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        layout.add_css_class("markdown-browser");
         layout.set_margin_top(12);
         layout.set_margin_bottom(12);
         layout.set_margin_start(12);
         layout.set_margin_end(12);
         let directory = root.to_string_lossy();
+        let header = gtk::Box::new(gtk::Orientation::Horizontal, 12);
         let heading = gtk::Label::builder()
             .label(directory.as_ref())
             .tooltip_text(directory.as_ref())
             .ellipsize(gtk::pango::EllipsizeMode::Start)
+            .hexpand(true)
             .xalign(0.)
             .build();
-        layout.append(&heading);
+        heading.add_css_class("browser-detail");
+        header.append(&heading);
+        let depth_label = gtk::Label::new(Some(&format!("Depth {depth}")));
+        depth_label.add_css_class("browser-detail");
+        header.append(&depth_label);
+        layout.append(&header);
         let search = gtk::SearchEntry::builder()
             .placeholder_text("Search Markdown paths")
             .build();
@@ -149,13 +164,13 @@ impl Browser {
             label.set_text(&file.borrow::<MarkdownFile>().relative);
         });
         let list = gtk::ListView::new(Some(selection.clone()), Some(factory));
-        layout.append(
-            &gtk::ScrolledWindow::builder()
-                .child(&list)
-                .vexpand(true)
-                .build(),
-        );
+        let scroll = gtk::ScrolledWindow::builder()
+            .child(&list)
+            .vexpand(true)
+            .build();
+        layout.append(&scroll);
         let status = gtk::Label::builder().xalign(0.).build();
+        status.add_css_class("browser-detail");
         layout.append(&status);
         let update_status = move |results: &gtk::FilterListModel, status: &gtk::Label| {
             let message = match results.n_items() {
@@ -178,32 +193,108 @@ impl Browser {
 
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
-        let focus_list = list.downgrade();
-        keys.connect_key_pressed(move |_, key, _, _| {
-            if key == gdk::Key::Down
-                && let Some(list) = focus_list.upgrade()
-                && focus_results(&list)
-            {
-                return glib::Propagation::Stop;
-            }
-            glib::Propagation::Proceed
-        });
-        search.add_controller(keys);
-        search.set_key_capture_widget(Some(&layout));
-        let keys = gtk::EventControllerKey::new();
-        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
-        let focus_search = search.downgrade();
+        let search_widget = search.downgrade();
+        let results_widget = list.downgrade();
+        let selected = selection.clone();
+        let scroll_position = scroll.vadjustment();
+        let prefix = Rc::new(Cell::new(None));
+        let reset_prefix = prefix.clone();
         keys.connect_key_pressed(move |_, key, _, modifiers| {
-            if key == gdk::Key::f
-                && modifiers.contains(gdk::ModifierType::CONTROL_MASK)
-                && let Some(search) = focus_search.upgrade()
-            {
+            use gdk::{Key as K, ModifierType as M};
+            use glib::Propagation::{Proceed, Stop};
+
+            let (Some(search), Some(list)) = (search_widget.upgrade(), results_widget.upgrade())
+            else {
+                return Proceed;
+            };
+            let Some(root) = list.root() else {
+                return Proceed;
+            };
+            let Some(focus) = root.focus() else {
+                return Proceed;
+            };
+            let searching = focus == search || focus.is_ancestor(&search);
+            let command =
+                modifiers & (M::CONTROL_MASK | M::ALT_MASK | M::SUPER_MASK | M::META_MASK);
+            let plain = command.is_empty();
+            let ctrl = command == M::CONTROL_MASK;
+            let previous = prefix.take();
+
+            if plain && !searching {
+                match (key, previous) {
+                    (K::space, _) => {
+                        prefix.set(Some(KeyPrefix::Leader));
+                        return Stop;
+                    }
+                    (K::q, Some(KeyPrefix::Leader)) => {
+                        prefix.set(Some(KeyPrefix::Quit));
+                        return Stop;
+                    }
+                    (K::q, Some(KeyPrefix::Quit)) => {
+                        if let Ok(window) = root.downcast::<gtk::Window>() {
+                            window.close();
+                        }
+                        return Stop;
+                    }
+                    _ => {}
+                }
+            }
+
+            if (ctrl && key == K::f) || (plain && !searching && key == K::slash) {
                 search.grab_focus();
                 search.select_region(0, -1);
-                return glib::Propagation::Stop;
+                return Stop;
             }
-            glib::Propagation::Proceed
+            if plain && searching && matches!(key, K::Escape | K::Down) {
+                focus_results(&list);
+                return Stop;
+            }
+            if !searching && plain && key == K::i {
+                search.grab_focus();
+                let end = search.text().chars().count() as i32;
+                search.set_position(end);
+                return Stop;
+            }
+
+            let count = selected.n_items();
+            if count == 0 {
+                return Proceed;
+            }
+            let current = selected.selected().min(count - 1);
+            let page = || {
+                let fraction = scroll_position.page_size() / scroll_position.upper().max(1.);
+                ((fraction * f64::from(count)).floor() as u32).max(1)
+            };
+            let next = match key {
+                K::j | K::n if ctrl => current.saturating_add(1),
+                K::k | K::p if ctrl => current.saturating_sub(1),
+                K::d if ctrl => current.saturating_add((page() / 2).max(1)),
+                K::u if ctrl => current.saturating_sub((page() / 2).max(1)),
+                K::j | K::Down if plain && !searching => current.saturating_add(1),
+                K::k | K::Up if plain && !searching => current.saturating_sub(1),
+                K::Page_Down if plain && !searching => current.saturating_add(page()),
+                K::Page_Up if plain && !searching => current.saturating_sub(page()),
+                K::Home if plain && !searching => 0,
+                K::G | K::End if plain && !searching => count - 1,
+                K::g if plain && !searching && matches!(previous, Some(KeyPrefix::Top)) => 0,
+                K::g if plain && !searching => {
+                    prefix.set(Some(KeyPrefix::Top));
+                    return Stop;
+                }
+                K::Return | K::KP_Enter if plain && !searching => {
+                    list.emit_by_name::<()>("activate", &[&current]);
+                    return Stop;
+                }
+                _ => return Proceed,
+            };
+            let next = next.min(count - 1);
+            selected.set_selected(next);
+            let _ = list.activate_action("list.scroll-to-item", Some(&next.to_variant()));
+            Stop
         });
+        let focus = gtk::EventControllerFocus::new();
+        focus.connect_leave(move |_| reset_prefix.set(None));
+        layout.add_controller(focus);
         layout.add_controller(keys);
         Ok(Self {
             layout,
@@ -239,13 +330,15 @@ mod tests {
             .ok_or_else(io::Error::last_os_error)?;
         let root = temp.as_path();
         let result = (|| {
-            fs::create_dir_all(root.join("a/b/c/d"))?;
+            fs::create_dir_all(root.join("a/b/c/d/e/f"))?;
             for file in [
                 "z.md",
                 "a/one.MD",
                 "a/b/two.md",
                 "a/b/c/three.md",
                 "a/b/c/d/four.md",
+                "a/b/c/d/e/five.md",
+                "a/b/c/d/e/f/six.md",
                 "ignore.txt",
             ] {
                 fs::write(root.join(file), "")?;
@@ -259,8 +352,15 @@ mod tests {
             };
             assert_eq!(listed(0)?, ["z.md"]);
             assert_eq!(
-                listed(3)?,
-                ["a/b/c/three.md", "a/b/two.md", "a/one.MD", "z.md"]
+                listed(5)?,
+                [
+                    "a/b/c/d/e/five.md",
+                    "a/b/c/d/four.md",
+                    "a/b/c/three.md",
+                    "a/b/two.md",
+                    "a/one.MD",
+                    "z.md"
+                ]
             );
             Ok::<_, io::Error>(())
         })();

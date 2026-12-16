@@ -13,7 +13,7 @@ To open another file from the editor, enter source Normal mode and use `:e other
 
 ## Browse and search
 
-With no arguments, NibMD lists Markdown files in the current directory and up to three levels of subdirectories. A directory argument starts browsing there. Use `--list` to explicitly open the browser, `--depth 0` to search only the starting directory, or `--search` to start with a filter. Use `nibmd --help` for the full command syntax.
+With no arguments, NibMD lists Markdown files in the current directory and up to five levels of subdirectories. A directory argument starts browsing there. Use `--list` to explicitly open the browser, `--depth 0` to search only the starting directory, or `--search` to start with a filter. Use `nibmd --help` for the full command syntax. The browser shows the active depth next to the directory path.
 
 ```sh
 nibmd
@@ -21,7 +21,21 @@ nibmd --list --depth 2 "$HOME/Documents"
 nibmd --search "meeting notes" "$HOME/Documents"
 ```
 
-Type to filter the displayed relative paths by a case-insensitive substring. Ctrl+F selects the current search text. Press Down to move from the search field into the results, then use the arrow keys to select a file. Enter opens the selected file in READ. Esc from READ returns to the same list with your filter and selection preserved. From READ VISUAL, the first Esc cancels the selection. If the document has unsaved edits, Neovim prompts you before returning to the list.
+Search matches a case-insensitive substring in the relative path. The browser uses the same theme palette as READ.
+
+| Keys | Action |
+| --- | --- |
+| `j` / `k` or ↓ / ↑ | Move through the results. |
+| Ctrl+J / Ctrl+K or Ctrl+N / Ctrl+P | Move through the results, including while editing the search. |
+| `gg` / `G` | Jump to the first or last result. |
+| Ctrl+D / Ctrl+U | Move down or up half a page. |
+| `/` or Ctrl+F | Focus the search field and select its text. |
+| `i` | Focus the search field with the cursor at the end. |
+| Esc or ↓ in search | Focus the results. |
+| Enter | Open the selected result in READ. |
+| Space, `q`, `q` | Quit from the results list. |
+
+Esc from READ returns to the same list with your filter and selection preserved. From READ VISUAL, the first Esc cancels the selection. If the document has unsaved edits, Neovim prompts you before returning to the list.
 
 ## Read and edit
 

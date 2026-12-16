@@ -147,6 +147,27 @@ fn apply(
         "@define-color nibmd_quote_rule {link};
          window, textview, textview text, #footer {{background:{bg}; color:{fg};}}
          #footer {{color:{secondary}; border-top:1px solid {border};}}
+         .markdown-browser, .markdown-browser listview {{background-color: {bg}; color: {fg};}}
+         .markdown-browser .browser-detail {{font: 12px monospace; color: {secondary};}}
+         .markdown-browser searchentry {{
+             background-color: {muted}; background-image: none; color: {fg};
+             border-color: {border}; box-shadow: none;
+         }}
+         .markdown-browser searchentry:focus-within {{border-color: {link};}}
+         .markdown-browser searchentry text selection {{background-color: {link}; color: {bg};}}
+         .markdown-browser listview row {{
+             background-color: transparent; background-image: none; color: {fg};
+             font: 14px monospace; outline: none; box-shadow: none;
+         }}
+         .markdown-browser listview row:hover {{background-color: {muted};}}
+         .markdown-browser listview row:selected {{
+             background-color: {muted}; box-shadow: inset 3px 0 {link};
+         }}
+         .markdown-browser listview:focus-within row:selected {{
+             background-color: {border};
+         }}
+         .markdown-browser scrollbar slider {{background-color: {border};}}
+         .markdown-browser scrollbar slider:hover {{background-color: {link};}}
          .markdown-table-row label {{padding: 6px 9px; border: 1px solid {border};
              border-width: 0 1px 1px 0;}}
          .markdown-table-row label:first-child {{border-left-width: 1px;}}
