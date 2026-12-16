@@ -3,6 +3,7 @@ name = "nibmd"
 version = "0.1.0"
 edition = "2024"
 description = "A keyboard-first Markdown editor powered by Neovim"
+license = "MIT"
 
 [dependencies]
 gtk = { package = "gtk4", version = "0.10" }
