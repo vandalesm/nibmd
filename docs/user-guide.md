@@ -1,0 +1,91 @@
+# NibMD user guide
+
+## Open a document
+
+Launch NibMD from your app menu if you installed its desktop entry, or run it from a terminal:
+
+```sh
+nibmd notes.md
+nibmd "$HOME/Documents/Draft chapter.md"
+```
+
+Without a path, NibMD opens `untitled.md` in its working directory. To open another file in the same window, enter source Normal mode and use `:e other.md`.
+
+## Read and edit
+
+The footer shows the current mode, filename, cursor position, and a dot when the buffer has unsaved changes.
+
+| From | Keys | Result |
+| --- | --- | --- |
+| READ | `j` / `k`, `h` / `l`, `w` / `b` | Move by line, character, or word. Arrow keys work too. |
+| READ | `gg` / `G` | Go to the start or end of the document. |
+| READ | `i` | Open the Markdown source in Normal mode. |
+| Source Normal | `i` | Enter Insert mode and start typing. |
+| Insert or Visual | Esc | Return to source Normal mode. |
+| Source Normal | Esc | Return to READ in a single Markdown window. |
+| Source Normal | `yy`, `p`, `u` | Copy a line, paste, or undo. |
+| Source Normal | `v`, `V`, Ctrl+V | Select by character, line, or block. |
+
+In READ, the first editing key opens the source and is consumed. This applies to keys such as `a`, `o`, `v`, `d`, `y`, `/`, and `:`. For example, press `/` twice from READ to start a search, or press it once from source Normal. Your Neovim mappings may change what a key does in source mode.
+
+## Save and close
+
+Run these commands from source Normal mode and press Enter:
+
+| Command | Action |
+| --- | --- |
+| `:w` | Save the current file. |
+| `:w filename.md` | Write the buffer contents to another file. |
+| `:wq` | Save and quit the current window. |
+| `:q` | Close the current window. Neovim prompts or reports an error if there are unsaved changes. |
+| `:q!` | Close the current window and discard its unsaved changes if the buffer is being abandoned. |
+
+From READ, type `::w` to save or `::wq` to save and quit. The first colon opens the source. Closing the GTK window asks Neovim to confirm when there are unsaved changes.
+
+## Appearance and keymaps
+
+Put settings in `${XDG_CONFIG_HOME:-$HOME/.config}/nibmd/`. If you used the old Nib build, NibMD reads each settings file from the old `nib/` directory when the corresponding file is missing from `nibmd/`.
+
+NibMD follows the active Omarchy palette in READ and uses GTK colors as a fallback. Set `theme = "system"` to follow the desktop, or choose `"light"` or `"dark"` for a fixed palette. To customize the reading view, create `style.toml`:
+
+```toml
+theme = "dark"
+body_font = "serif"
+body_px = 18
+width_ch = 72
+
+[dark]
+background = "#09090b"
+foreground = "#fafafa"
+muted = "#27272a"
+muted_foreground = "#a1a1aa"
+border = "#27272a"
+link = "#fafafa"
+```
+
+Colors can also be set under `[light]`. Restart NibMD after editing `style.toml`. Changes to the active Omarchy palette are picked up while the app is running.
+
+NibMD starts the `nvim` on your PATH with its normal configuration, including LazyVim if installed. For extra bindings specific to NibMD's Markdown buffers, create `keymaps.lua` in the same configuration directory:
+
+```lua
+vim.keymap.set("i", "jk", "<Esc>", { buffer = true, silent = true })
+```
+
+Only use configuration and open projects you trust, as you would when starting Neovim directly.
+
+## Troubleshooting
+
+- **The app does not launch.** In a desktop terminal, run `nvim --version` and verify that it is at least 0.12. Run `nibmd notes.md` from the same terminal to see startup errors.
+- **The footer stays in source mode.** READ requires a Markdown buffer in Normal mode with one regular window. Close other splits or check the filetype with `:set filetype?`.
+- **Copying stays inside Neovim.** `yy` and `p` use Neovim's registers. Where a clipboard provider is available, use `"+yy` to copy to the system clipboard and `"+p` to paste from it.
+- **Some Markdown punctuation is visible.** The reading view styles headings, emphasis, links, inline code, and fenced code. Other elements can retain their source syntax. Mouse editing, input method composition, and full styling of Neovim's source grid are still limited.
+
+## Uninstall
+
+For a Cargo installation made with the command in the README:
+
+```sh
+cargo uninstall --root "$HOME/.local" nibmd
+```
+
+If you installed the desktop entry manually, remove `nibmd.desktop` from your user applications directory. If you installed NibMD through a pacman package named `nibmd`, use `sudo pacman -R nibmd`. Your documents and user settings are kept.

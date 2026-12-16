@@ -1,0 +1,15 @@
+[package]
+name = "nibmd"
+version = "0.1.0"
+edition = "2024"
+description = "A keyboard-first Markdown editor powered by Neovim"
+
+[dependencies]
+gtk = { package = "gtk4", version = "0.10" }
+rmpv = "1"
+pulldown-cmark = "0.13"
+toml = "0.9"
+async-channel = "2"
+
+[profile.dev]
+debug = 0

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=NibMD
+Comment=Keyboard-first Markdown editor
+Exec=nibmd %f
+Icon=accessories-text-editor
+Terminal=false
+Categories=Utility;TextEditor;
+MimeType=text/markdown;
