@@ -9,7 +9,19 @@ nibmd notes.md
 nibmd "$HOME/Documents/Draft chapter.md"
 ```
 
-Without a path, NibMD opens `untitled.md` in its working directory. To open another file in the same window, enter source Normal mode and use `:e other.md`.
+To open another file from the editor, enter source Normal mode and use `:e other.md`.
+
+## Browse and search
+
+With no arguments, NibMD lists Markdown files in the current directory and up to three levels of subdirectories. A directory argument starts browsing there. Use `--list` to explicitly open the browser, `--depth 0` to search only the starting directory, or `--search` to start with a filter. Use `nibmd --help` for the full command syntax.
+
+```sh
+nibmd
+nibmd --list --depth 2 "$HOME/Documents"
+nibmd --search "meeting notes" "$HOME/Documents"
+```
+
+Type to filter the displayed relative paths by a case-insensitive substring. Ctrl+F selects the current search text. Press Down to move from the search field into the results, then use the arrow keys to select a file. Enter opens the selected file in READ. Esc from READ returns to the same list with your filter and selection preserved. From READ VISUAL, the first Esc cancels the selection. If the document has unsaved edits, Neovim prompts you before returning to the list.
 
 ## Read and edit
 

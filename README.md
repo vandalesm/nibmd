@@ -14,6 +14,16 @@ sh install.sh
 
 Search for **NibMD** in your app menu. To run `nibmd notes.md` from a terminal, add `$HOME/.local/bin` to your PATH if needed.
 
+## Browse Markdown files
+
+Run `nibmd` to browse the current directory, or pass a directory such as `nibmd ~/Documents`. Use the arrow keys to select a file and Enter to open it. Type to filter by path. Press Esc in READ to return to the list.
+
+```sh
+nibmd --list --depth 1 ~/Documents
+nibmd --search "meeting notes" ~/Documents
+nibmd notes.md
+```
+
 ## First edit
 
 Open a Markdown file. Press `i` once to show its source, then press `i` again to start typing. Press Esc to return to source Normal mode, then type `:wq` and press Enter to save and quit. Press Esc twice after typing if you want to read the rendered result before saving.

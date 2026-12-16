@@ -1,5 +1,5 @@
 local api = vim.api
-local config = ...
+local config, from_browser = ...
 local function setup()
   if vim.bo.filetype ~= "markdown" then return end
   vim.opt_local.conceallevel = 0
@@ -67,7 +67,11 @@ local function start()
   api.nvim_create_autocmd("FileType", {pattern="markdown", callback=function()
     vim.schedule(setup)
   end})
-  setup()
+  if from_browser and vim.bo.filetype ~= "markdown" and vim.fn.expand("%:e"):lower() == "md" then
+    vim.bo.filetype = "markdown"
+  else
+    setup()
+  end
   -- Consume the entry key before Neovim can modify text or start an operator.
   -- Once in source, leave all editing and mappings to Neovim.
   local entry = {}
@@ -82,6 +86,9 @@ local function start()
     if source and typed == vim.keycode("<Esc>") then
       source = false
       vim.schedule(update)
+    elseif reading and from_browser and typed == vim.keycode("<Esc>") then
+      vim.schedule(function() vim.cmd("NibClose") end)
+      return ""
     elseif reading and (entry[typed] or entry[key]) then
       reading, source = false, true
       vim.schedule(update)
