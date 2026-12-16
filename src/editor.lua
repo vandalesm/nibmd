@@ -33,7 +33,7 @@ local function update()
     end
   end
   vim.rpcnotify(1, "nibmd", preview, mode, pos[1], pos[2], text,
-    vim.fn.expand("%:t"), vim.bo.modified)
+    vim.fn.expand("%:t"), vim.bo.modified, api.nvim_buf_get_name(buf))
 end
 -- Show Neovim's confirmation prompt even when closing from READ.
 api.nvim_create_user_command("NibClose", function()

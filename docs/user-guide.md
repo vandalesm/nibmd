@@ -73,12 +73,19 @@ vim.keymap.set("i", "jk", "<Esc>", { buffer = true, silent = true })
 
 Only use configuration and open projects you trust, as you would when starting Neovim directly.
 
+## Markdown preview
+
+READ renders headings, lists and task lists, quotes, links, images, footnotes, and pipe tables. Label a code fence with its language to get syntax highlighting. Use a `mermaid` fence for a diagram, `$...$` for inline LaTeX math, and `$$...$$` for a display equation. Mermaid diagrams use the reading view’s palette and update when the theme changes. Images can use local paths relative to the Markdown file or embedded PNG data. [See examples in TEST.md](../TEST.md)
+
+Beginning-of-file frontmatter appears in a syntax-highlighted block. Use `---` for YAML or `+++` for TOML.
+
 ## Troubleshooting
 
 - **The app does not launch.** In a desktop terminal, run `nvim --version` and verify that it is at least 0.12. Run `nibmd notes.md` from the same terminal to see startup errors.
 - **The footer stays in source mode.** READ requires a Markdown buffer in Normal mode with one regular window. Close other splits or check the filetype with `:set filetype?`.
 - **Copying stays inside Neovim.** `yy` and `p` use Neovim's registers. Where a clipboard provider is available, use `"+yy` to copy to the system clipboard and `"+p` to paste from it.
-- **Some Markdown punctuation is visible.** The reading view styles headings, emphasis, links, inline code, and fenced code. Other elements can retain their source syntax. Mouse editing, input method composition, and full styling of Neovim's source grid are still limited.
+- **A diagram or equation appears as source.** Check its Mermaid or LaTeX syntax. The preview shows the source when the renderer cannot display it.
+- **Source mode has limited mouse editing, input method composition, and grid styling.**
 
 ## Uninstall
 

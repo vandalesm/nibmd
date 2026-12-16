@@ -10,6 +10,14 @@ rmpv = "1"
 pulldown-cmark = "0.13"
 toml = "0.9"
 async-channel = "2"
+syntect = { version = "5.3.0", default-features = false, features = ["parsing"] }
+two-face = { version = "0.5.3", default-features = false, features = ["syntect-fancy"] }
+mermaid-rs-renderer = { version = "0.3.1", default-features = false }
+ratex-layout = "0.1.16"
+ratex-parser = "0.1.16"
+ratex-svg = { version = "0.1.16", features = ["embed-fonts"] }
+ratex-types = "0.1.16"
+resvg = { version = "0.48.1", default-features = false, features = ["text", "system-fonts"] }
 
 [profile.dev]
 debug = 0

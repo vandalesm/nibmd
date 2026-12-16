@@ -1,6 +1,27 @@
 use gtk::{gdk, gio, glib, prelude::*};
 use std::{path::Path, rc::Rc};
 
+#[derive(PartialEq, Eq)]
+pub struct DiagramPalette {
+    pub background: String,
+    pub foreground: String,
+    pub muted: String,
+    pub border: String,
+    pub accent: String,
+    pub secondary: String,
+}
+
+fn svg_color(value: &str) -> String {
+    let color = gdk::RGBA::parse(value).unwrap();
+    let [red, green, blue, alpha] = [color.red(), color.green(), color.blue(), color.alpha()]
+        .map(|channel| (channel * 255.).round() as u8);
+    if alpha == 255 {
+        format!("#{red:02x}{green:02x}{blue:02x}")
+    } else {
+        format!("#{red:02x}{green:02x}{blue:02x}{alpha:02x}")
+    }
+}
+
 fn read_palette(path: &Path) -> toml::Table {
     let mut colors = toml::Table::new();
     if let Ok(text) = std::fs::read_to_string(path) {
@@ -25,7 +46,7 @@ fn apply(
     buf: &gtk::TextBuffer,
     css: &gtk::CssProvider,
     context: &gtk::StyleContext,
-) {
+) -> DiagramPalette {
     let choice = style.get("theme").and_then(|s| s.as_str());
     let auto = !matches!(choice, Some("light" | "dark"));
     let system_value = |key: &str| system.get(key).and_then(|s| s.as_str());
@@ -57,7 +78,7 @@ fn apply(
                 }
             })
             .or_else(|| {
-                if auto && system.is_empty() {
+                if auto && system.is_empty() && !gtk_name.is_empty() {
                     gtk_color(gtk_name)
                 } else {
                     None
@@ -98,6 +119,7 @@ fn apply(
     for (tag, prop, value) in [
         ("mono", "background", &muted),
         ("panel", "paragraph-background", &muted),
+        ("footnote", "foreground", &secondary),
         ("link", "foreground", &link),
         ("cursor", "background", &fg),
         ("cursor", "foreground", &bg),
@@ -107,13 +129,51 @@ fn apply(
             .unwrap()
             .set_property(prop, value);
     }
-    css.load_from_data(&format!("window, textview, textview text, #footer {{background:{bg}; color:{fg};}} #footer {{color:{secondary}; border-top:1px solid {border};}}"));
+    for (tag, omarchy, dark_color, light_color) in crate::highlight::COLORS {
+        let value = color(
+            tag,
+            omarchy,
+            "",
+            if dark { dark_color } else { light_color },
+        );
+        buf.tag_table()
+            .lookup(tag)
+            .unwrap()
+            .set_property("foreground", value);
+    }
+    css.load_from_data(&format!(
+        "@define-color nibmd_quote_rule {link};
+         window, textview, textview text, #footer {{background:{bg}; color:{fg};}}
+         #footer {{color:{secondary}; border-top:1px solid {border};}}
+         .markdown-table-row label {{padding: 6px 9px; border: 1px solid {border};
+             border-width: 0 1px 1px 0;}}
+         .markdown-table-row label:first-child {{border-left-width: 1px;}}
+         .markdown-table-header label {{background: {muted}; font-weight: bold; border-top-width: 1px;}}
+         .markdown-table-cursor label:first-child {{border-left-color: {link}; border-left-width: 3px;
+             padding-left: 7px;}}
+         .markdown-math {{color: {fg};}}
+         .markdown-list-marker, .markdown-task {{color: {secondary};}}
+         .markdown-task.checked, .markdown-footnote-marker, .markdown-footnote-reference {{color: {link};}}
+         .markdown-footnote-reference {{font-size: 0.72em;}}
+         .markdown-display-math, .markdown-diagram {{margin: 6px 0;}}
+         .markdown-rule {{background: {border}; margin: 8px 0; min-height: 1px;}}
+         .markdown-object-cursor {{box-shadow: inset 0 -2px {link};}}"
+    ));
+    DiagramPalette {
+        background: svg_color(&bg),
+        foreground: svg_color(&fg),
+        muted: svg_color(&muted),
+        border: svg_color(&border),
+        accent: svg_color(&link),
+        secondary: svg_color(&secondary),
+    }
 }
 
 pub fn install(
     style: toml::Table,
     buf: gtk::TextBuffer,
     win: &gtk::Window,
+    diagrams_changed: impl Fn(DiagramPalette) + 'static,
 ) -> Vec<gio::FileMonitor> {
     let css = gtk::CssProvider::new();
     gtk::style_context_add_provider_for_display(&gdk::Display::default().unwrap(), &css, 801);
@@ -123,7 +183,10 @@ pub fn install(
         .join("omarchy/current");
     let file = current.join("theme/colors.toml");
     let context = win.style_context();
-    let reload = Rc::new(move || apply(&style, &read_palette(&file), &buf, &css, &context));
+    let reload = Rc::new(move || {
+        let palette = apply(&style, &read_palette(&file), &buf, &css, &context);
+        diagrams_changed(palette);
+    });
     reload();
     if let Some(settings) = gtk::Settings::default() {
         for prop in ["gtk-theme-name", "gtk-application-prefer-dark-theme"] {
@@ -146,7 +209,7 @@ pub fn install(
 }
 
 #[cfg(test)]
-pub fn verify(buf: &gtk::TextBuffer) {
+pub fn verify(buf: &gtk::TextBuffer) -> [DiagramPalette; 2] {
     let win = gtk::Window::new();
     let css = gtk::CssProvider::new();
     let context = win.style_context();
@@ -158,7 +221,7 @@ pub fn verify(buf: &gtk::TextBuffer) {
         .parse()
         .unwrap();
     let tag = |s| buf.tag_table().lookup(s).unwrap();
-    apply(&toml::Table::new(), &system, buf, &css, &context);
+    let dark = apply(&toml::Table::new(), &system, buf, &css, &context);
     assert!(css.to_string().contains("rgb(40,40,40)"));
     assert_eq!(
         tag("link").foreground_rgba().unwrap(),
@@ -168,14 +231,23 @@ pub fn verify(buf: &gtk::TextBuffer) {
         tag("panel").paragraph_background_rgba().unwrap(),
         gdk::RGBA::parse("#3c3836").unwrap()
     );
+    assert_eq!(dark.background, "#282828");
+    assert_eq!(dark.foreground, "#d4be98");
+    assert_eq!(dark.muted, "#3c3836");
+    assert_eq!(dark.accent, "#7daea3");
     let custom: toml::Table = r##"theme="light"
  [light]
+ background="rgb(240, 242, 244)"
+ foreground="#212121"
  link="#112233""##
         .parse()
         .unwrap();
-    apply(&custom, &system, buf, &css, &context);
+    let light = apply(&custom, &system, buf, &css, &context);
     assert_eq!(
         tag("link").foreground_rgba().unwrap(),
         gdk::RGBA::parse("#112233").unwrap()
     );
+    assert_eq!(light.background, "#f0f2f4");
+    assert_eq!(light.foreground, "#212121");
+    [dark, light]
 }

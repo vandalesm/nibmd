@@ -1,5 +1,10 @@
 mod grid;
+mod highlight;
+mod markers;
 mod page;
+mod preview_objects;
+mod reading_view;
+mod table;
 mod theme;
 use gtk::{gdk, glib, prelude::*};
 use rmpv::Value as V;
@@ -123,17 +128,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     layout.append(&footer);
     win.set_child(Some(&layout));
     let buf = page::make();
-    let _theme_monitors = theme::install(style.clone(), buf.clone(), &win);
-    let view = gtk::TextView::builder()
-        .buffer(&buf)
-        .editable(false)
-        .cursor_visible(false)
-        .focusable(false)
-        .top_margin(48)
-        .bottom_margin(48)
-        .pixels_below_lines(6)
-        .wrap_mode(gtk::WrapMode::WordChar)
-        .build();
+    let preview = Rc::new(RefCell::new(page::Preview::default()));
+    let themed_preview = preview.clone();
+    let _theme_monitors = theme::install(style.clone(), buf.clone(), &win, move |palette| {
+        themed_preview.borrow_mut().set_diagram_palette(palette);
+    });
+    let view = reading_view::ReadingView::new(&buf).upcast::<gtk::TextView>();
     let scroll = gtk::ScrolledWindow::builder().child(&view).build();
     let label = gtk::Label::builder()
         .name("grid")
@@ -208,6 +208,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .and_then(|v| v.as_integer())
         .unwrap_or(72)
         .clamp(20, 180) as i32;
+    let resize_preview = preview.clone();
     let page = view.clone();
     let measure = label.clone();
     sizing.connect_resize(move |_, x, y| {
@@ -215,6 +216,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let margin = ((now.0 - width * px as i32 / 2) / 2).max(16);
         page.set_left_margin(margin);
         page.set_right_margin(margin);
+        resize_preview.borrow_mut().resize(now.0 - 2 * margin);
         let (cw, ch) = measure.create_pango_layout(Some("M")).pixel_size();
         ed.send(
             "nvim_ui_try_resize",
@@ -243,23 +245,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let col = a[3].as_i64().unwrap() as i32;
                     if reading {
                         if let Some(text) = a[4].as_str() {
-                            page::render(&buf, text)
+                            let path = std::path::Path::new(a[7].as_str().unwrap_or(""));
+                            let directory =
+                                path.parent().unwrap_or_else(|| std::path::Path::new("."));
+                            preview
+                                .borrow_mut()
+                                .render(&view, text, directory, px as f64);
                         }
                         buf.remove_tag_by_name("cursor", &buf.start_iter(), &buf.end_iter());
-                        if let Some(mut pos) = buf.iter_at_line_index(row, col) {
-                            let hidden = buf.tag_table().lookup("hide").unwrap();
-                            if pos.has_tag(&hidden) {
-                                let start = pos;
-                                pos.forward_to_tag_toggle(Some(&hidden));
-                                if pos.ends_line() {
-                                    pos = start;
-                                    pos.backward_to_tag_toggle(Some(&hidden));
-                                    pos.backward_char();
+                        if let Some((mut pos, show_text_cursor)) =
+                            preview.borrow_mut().cursor(&buf, row, col)
+                        {
+                            if show_text_cursor {
+                                let hidden = buf.tag_table().lookup("hide").unwrap();
+                                if pos.has_tag(&hidden) {
+                                    let start = pos;
+                                    pos.forward_to_tag_toggle(Some(&hidden));
+                                    if pos.ends_line() {
+                                        pos = start;
+                                        pos.backward_to_tag_toggle(Some(&hidden));
+                                        pos.backward_char();
+                                    }
                                 }
+                                let mut end = pos;
+                                end.forward_char();
+                                buf.apply_tag_by_name("cursor", &pos, &end);
                             }
-                            let mut end = pos;
-                            end.forward_char();
-                            buf.apply_tag_by_name("cursor", &pos, &end);
                             view.scroll_to_iter(&mut pos, 0.15, false, 0., 0.);
                         }
                         stack.set_visible_child_name("page");
