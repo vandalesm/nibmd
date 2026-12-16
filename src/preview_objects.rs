@@ -19,7 +19,35 @@ pub enum Object {
     Rule,
     Math { latex: String, display: bool },
     Mermaid(String),
+    Graphic(Graphic),
     Image { url: String, alt: String },
+}
+
+pub struct Graphic {
+    raster: (tiny_skia::Pixmap, f64, f64),
+    kind: GraphicKind,
+}
+
+enum GraphicKind {
+    Math { latex: String, display: bool },
+    Mermaid(String),
+}
+
+impl Object {
+    pub fn prepare(self, palette: Option<&DiagramPalette>, font_px: f64) -> Option<Self> {
+        let graphic = match self {
+            Self::Math { latex, display } => Graphic {
+                raster: rasterize(&math_svg(&latex, display, font_px)?, 2.)?,
+                kind: GraphicKind::Math { latex, display },
+            },
+            Self::Mermaid(source) => Graphic {
+                raster: render_diagram(&source, &diagram_theme(palette))?,
+                kind: GraphicKind::Mermaid(source),
+            },
+            object => return Some(object),
+        };
+        Some(Self::Graphic(graphic))
+    }
 }
 
 pub struct Replacement {
@@ -72,6 +100,10 @@ pub struct Objects {
 }
 
 impl Objects {
+    pub fn palette(&self) -> Option<&DiagramPalette> {
+        self.diagram_palette.as_ref()
+    }
+
     pub fn set_diagram_palette(&mut self, palette: DiagramPalette) {
         if self.diagram_palette.as_ref() == Some(&palette) {
             return;
@@ -89,6 +121,27 @@ impl Objects {
             {
                 *dimensions = (width, height);
                 entry.resize(self.width.max(1));
+            }
+        }
+    }
+
+    pub fn refresh_diagrams(
+        &self,
+        replacements: &mut [Replacement],
+        prepared: Option<&DiagramPalette>,
+    ) {
+        if prepared == self.palette() || replacements.is_empty() {
+            return;
+        }
+        let theme = diagram_theme(self.palette());
+        for replacement in replacements {
+            if let Object::Graphic(Graphic {
+                raster,
+                kind: GraphicKind::Mermaid(source),
+            }) = &mut replacement.object
+                && let Some(rendered) = render_diagram(source, &theme)
+            {
+                *raster = rendered;
             }
         }
     }
@@ -119,15 +172,16 @@ impl Objects {
             if source.is_empty() {
                 continue;
             }
-            let diagram = matches!(object, Object::Mermaid(_));
-            let marker = matches!(object, Object::Marker(_, _));
-            let Some((widget, size)) = make_widget(
+            let diagram = matches!(
                 object,
-                directory,
-                font_px,
-                self.diagram_palette.as_ref(),
-                marker_widths,
-            ) else {
+                Object::Graphic(Graphic {
+                    kind: GraphicKind::Mermaid(_),
+                    ..
+                })
+            );
+            let marker = matches!(object, Object::Marker(_, _));
+            let Some((widget, size)) = make_widget(object, directory, font_px, marker_widths)
+            else {
                 continue;
             };
             let (start_line, start_col) = self.location(source.start);
@@ -218,7 +272,6 @@ fn make_widget(
     object: Object,
     directory: &Path,
     font_px: f64,
-    palette: Option<&DiagramPalette>,
     marker_widths: &[i32],
 ) -> Option<(gtk::Widget, Size)> {
     match object {
@@ -235,36 +288,32 @@ fn make_widget(
             rule.add_css_class("markdown-rule");
             Some((rule.upcast(), Size::Fill))
         }
-        Object::Math { latex, display } => {
-            let svg = math_svg(&latex, display, font_px)?;
-            let (pixmap, width, height) = rasterize(&svg, 2.)?;
+        Object::Math { .. } | Object::Mermaid(_) => None,
+        Object::Graphic(Graphic { raster, kind }) => {
             let area = gtk::DrawingArea::new();
-            set_graphic(&area, pixmap, true)?;
-            area.add_css_class("markdown-math");
-            area.set_tooltip_text(Some(latex.trim()));
-            if display {
-                area.add_css_class("markdown-display-math");
-            }
+            let (pixmap, width, height, diagram) = match kind {
+                GraphicKind::Math { latex, display } => {
+                    let (pixmap, width, height) = raster;
+                    area.add_css_class("markdown-math");
+                    area.set_tooltip_text(Some(latex.trim()));
+                    if display {
+                        area.add_css_class("markdown-display-math");
+                    }
+                    (pixmap, width, height, None)
+                }
+                GraphicKind::Mermaid(source) => {
+                    let (pixmap, width, height) = raster;
+                    area.add_css_class("markdown-diagram");
+                    (pixmap, width, height, Some(source))
+                }
+            };
+            set_graphic(&area, pixmap, diagram.is_none())?;
             Some((
                 area.clone().upcast(),
                 Size::Graphic {
                     area,
                     dimensions: (width, height),
-                    diagram: None,
-                },
-            ))
-        }
-        Object::Mermaid(source) => {
-            let (pixmap, width, height) = render_diagram(&source, &diagram_theme(palette))?;
-            let area = gtk::DrawingArea::new();
-            set_graphic(&area, pixmap, false)?;
-            area.add_css_class("markdown-diagram");
-            Some((
-                area.clone().upcast(),
-                Size::Graphic {
-                    area,
-                    dimensions: (width, height),
-                    diagram: Some(source),
+                    diagram,
                 },
             ))
         }

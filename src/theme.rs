@@ -1,7 +1,7 @@
 use gtk::{gdk, gio, glib, prelude::*};
 use std::{path::Path, rc::Rc};
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct DiagramPalette {
     pub background: String,
     pub foreground: String,

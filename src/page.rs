@@ -3,10 +3,11 @@ use crate::{
     preview_objects::{Object, Objects, Replacement},
     reading_view::QUOTE_INSET,
     table::{Table, Tables},
+    theme::DiagramPalette,
 };
 use gtk::{TextBuffer, TextTag, prelude::*};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
-use std::{collections::HashMap, ops::Range, path::Path};
+use std::{collections::HashMap, io::Read, ops::Range, path::Path};
 
 type Span = (&'static str, Range<usize>);
 
@@ -23,7 +24,7 @@ struct IndentedBlock {
     widest_number: Option<u64>,
 }
 
-fn parse(src: &str) -> Document {
+fn parse(src: &str, highlight: bool) -> Document {
     let options = Options::ENABLE_TABLES
         | Options::ENABLE_TASKLISTS
         | Options::ENABLE_FOOTNOTES
@@ -36,7 +37,9 @@ fn parse(src: &str) -> Document {
     let content_start = if let Some((language, body, end)) = frontmatter(src) {
         result.push(("hide", 0..body.start));
         result.push(("hide", body.end..end));
-        crate::highlight::spans(language, &src[body.clone()], body.start, &mut result);
+        if highlight {
+            crate::highlight::spans(language, &src[body.clone()], body.start, &mut result);
+        }
         panel_spans(src, 0..end, body, &mut result);
         end
     } else {
@@ -327,7 +330,7 @@ fn parse(src: &str) -> Document {
                         .is_some_and(|name| name.eq_ignore_ascii_case("mermaid"))
                     {
                         replace(r.clone(), Object::Mermaid(code.into()));
-                    } else {
+                    } else if highlight {
                         crate::highlight::spans(&info, code, body.start, &mut result);
                     }
                 }
@@ -466,6 +469,160 @@ pub fn make() -> TextBuffer {
     b
 }
 
+pub struct Prepared {
+    document: Document,
+    offsets: Option<Vec<i32>>,
+    palette: Option<DiagramPalette>,
+}
+
+impl Prepared {
+    pub fn new(src: &str, palette: Option<DiagramPalette>, font_px: f64) -> Self {
+        let mut prepared = Self::parse(src, palette, true);
+        prepared.document.replacements = prepared
+            .document
+            .replacements
+            .into_iter()
+            .filter_map(|Replacement { source, object }| {
+                Some(Replacement {
+                    source,
+                    object: object.prepare(prepared.palette.as_ref(), font_px)?,
+                })
+            })
+            .collect();
+        prepared
+    }
+
+    fn opening(src: &str) -> Self {
+        Self::parse(src, None, false)
+    }
+
+    pub fn show_opening(self, buffer: &TextBuffer, src: &str) {
+        buffer.set_text(src);
+        apply_spans(buffer, self.document.spans, &|byte| {
+            char_offset(&self.offsets, byte)
+        });
+    }
+
+    fn parse(src: &str, palette: Option<DiagramPalette>, highlight: bool) -> Self {
+        let offsets = (!src.is_ascii()).then(|| {
+            let mut offsets = vec![0; src.len() + 1];
+            for (index, (byte, _)) in src.char_indices().enumerate() {
+                offsets[byte] = index as i32;
+            }
+            offsets[src.len()] = src.chars().count() as i32;
+            offsets
+        });
+        Self {
+            document: parse(src, highlight),
+            offsets,
+            palette,
+        }
+    }
+}
+
+fn char_offset(offsets: &Option<Vec<i32>>, byte: usize) -> i32 {
+    offsets
+        .as_ref()
+        .map_or(byte as i32, |offsets| offsets[byte])
+}
+
+fn apply_spans(buffer: &TextBuffer, spans: Vec<Span>, offset: &impl Fn(usize) -> i32) {
+    let mut tags = HashMap::new();
+    let table = buffer.tag_table();
+    for (name, range) in spans {
+        let tag = tags
+            .entry(name)
+            .or_insert_with(|| table.lookup(name).unwrap());
+        buffer.apply_tag(
+            tag,
+            &buffer.iter_at_offset(offset(range.start)),
+            &buffer.iter_at_offset(offset(range.end)),
+        );
+    }
+}
+
+pub struct Preload {
+    pub opening: async_channel::Receiver<(String, Prepared)>,
+    pub full: async_channel::Receiver<(String, Prepared)>,
+}
+
+impl Preload {
+    pub fn start(path: &Path, palette: Option<DiagramPalette>, font_px: f64) -> Self {
+        let (send_opening, opening) = async_channel::bounded(1);
+        let (send_full, full) = async_channel::bounded(1);
+        let path = path.to_path_buf();
+        std::thread::spawn(move || {
+            if !path.is_file() {
+                return;
+            }
+            let Ok(mut file) = std::fs::File::open(path) else {
+                return;
+            };
+            let mut bytes = Vec::new();
+            if (&mut file).take(16 * 1024).read_to_end(&mut bytes).is_err() {
+                return;
+            }
+            let excerpt = match std::str::from_utf8(&bytes) {
+                Ok(valid) => Some(valid),
+                Err(error) if error.error_len().is_none() => {
+                    std::str::from_utf8(&bytes[..error.valid_up_to()]).ok()
+                }
+                Err(_) => None,
+            };
+            if let Some(excerpt) = excerpt.and_then(|text| normalize_file_text(text.to_owned())) {
+                let end = excerpt
+                    .match_indices('\n')
+                    .nth(79)
+                    .map_or(excerpt.len(), |(index, _)| index);
+                let excerpt = excerpt[..end].to_owned();
+                let prepared = Prepared::opening(&excerpt);
+                let _ = send_opening.try_send((excerpt, prepared));
+            }
+
+            if send_full.is_closed() || file.read_to_end(&mut bytes).is_err() {
+                return;
+            }
+            let Some(text) = String::from_utf8(bytes).ok().and_then(normalize_file_text) else {
+                return;
+            };
+            let prepared = Prepared::new(&text, palette, font_px);
+            let _ = send_full.try_send((text, prepared));
+        });
+        Self { opening, full }
+    }
+}
+
+// Neovim sends UTF-8 buffer lines joined with LF, without a final line terminator.
+fn normalize_file_text(mut text: String) -> Option<String> {
+    if text.contains('\0') {
+        return None;
+    }
+    if text.starts_with('\u{feff}') {
+        text.drain(..'\u{feff}'.len_utf8());
+    }
+    if text.contains("\r\n") {
+        text = text.replace("\r\n", "\n");
+    }
+    if text.ends_with('\n') {
+        text.pop();
+    }
+    Some(text)
+}
+
+pub async fn prepare(
+    text: &str,
+    palette: Option<DiagramPalette>,
+    font_px: f64,
+) -> Option<Prepared> {
+    let text = text.to_owned();
+    let (tx, rx) = async_channel::bounded(1);
+    std::thread::spawn(move || {
+        let prepared = Prepared::new(&text, palette, font_px);
+        let _ = tx.try_send(prepared);
+    });
+    rx.recv().await.ok()
+}
+
 #[derive(Default)]
 pub struct Preview {
     tables: Tables,
@@ -483,30 +640,45 @@ impl Preview {
         self.objects.resize(width);
     }
 
+    pub fn palette(&self) -> Option<DiagramPalette> {
+        self.objects.palette().cloned()
+    }
+
+    #[cfg(test)]
     pub fn render(&mut self, view: &gtk::TextView, src: &str, directory: &Path, font_px: f64) {
+        self.apply(
+            view,
+            src,
+            directory,
+            font_px,
+            Prepared::new(src, self.palette(), font_px),
+        );
+    }
+
+    pub fn apply(
+        &mut self,
+        view: &gtk::TextView,
+        src: &str,
+        directory: &Path,
+        font_px: f64,
+        Prepared {
+            mut document,
+            offsets,
+            palette,
+        }: Prepared,
+    ) {
         let b = view.buffer();
         b.set_text(src);
         for tag in self.indentation_tags.drain(..) {
             b.tag_table().remove(&tag);
         }
-        let mut offsets = vec![0; src.len() + 1];
-        for (i, (byte, _)) in src.char_indices().enumerate() {
-            offsets[byte] = i as i32
-        }
-        offsets[src.len()] = src.chars().count() as i32;
-        let document = parse(src);
-        for (name, r) in document.spans {
-            b.apply_tag_by_name(
-                name,
-                &b.iter_at_offset(offsets[r.start]),
-                &b.iter_at_offset(offsets[r.end]),
-            );
-        }
+        let offset = |byte| char_offset(&offsets, byte);
+        apply_spans(&b, document.spans, &offset);
         let apply_tag = |tag: &TextTag, range: Range<usize>| {
             b.apply_tag(
                 tag,
-                &b.iter_at_offset(offsets[range.start]),
-                &b.iter_at_offset(offsets[range.end]),
+                &b.iter_at_offset(offset(range.start)),
+                &b.iter_at_offset(offset(range.end)),
             );
         };
         let min_gutter = (font_px * 1.45).ceil() as i32;
@@ -542,13 +714,15 @@ impl Preview {
             })
             .collect::<Vec<_>>();
         for table in &document.tables {
-            let start = b.iter_at_offset(offsets[table.source.start]);
-            let end = b.iter_at_offset(offsets[table.source.end]);
+            let start = b.iter_at_offset(offset(table.source.start));
+            let end = b.iter_at_offset(offset(table.source.end));
             for tag in &self.indentation_tags {
                 b.remove_tag(tag, &start, &end);
             }
         }
-        self.tables.render(view, document.tables, &offsets);
+        self.tables.render(view, document.tables, offset);
+        self.objects
+            .refresh_diagrams(&mut document.replacements, palette.as_ref());
         self.objects.render(
             view,
             src,
@@ -587,7 +761,7 @@ impl Preview {
 fn delimiters() {
     let s = "## Café **字** and [map](url) with `x`";
     let mut shown = s.to_owned();
-    let mut cuts: Vec<_> = parse(s)
+    let mut cuts: Vec<_> = parse(s, true)
         .spans
         .into_iter()
         .filter(|a| a.0 == "hide")
@@ -608,7 +782,7 @@ fn frontmatter_panels() {
         ("+++\ntitle = \"Café\"\n+++\n# Page", "Café"),
         (include_str!("../TEST.md"), "NibMD Markdown rendering test"),
     ] {
-        let doc = parse(src);
+        let doc = parse(src, true);
         let value = src.find(value).unwrap();
         assert!(
             doc.spans
@@ -637,7 +811,7 @@ fn frontmatter_panels() {
     ] {
         assert!(frontmatter(markdown).is_none());
         assert!(
-            parse(markdown)
+            parse(markdown, true)
                 .replacements
                 .iter()
                 .any(|r| matches!(r.object, Object::Rule))
@@ -657,7 +831,7 @@ fn code_panels() {
         ("~~~\n~~~", ""),
     ] {
         let mut visible = source.to_owned();
-        let tags = parse(source).spans;
+        let tags = parse(source, true).spans;
         assert!(tags.iter().any(|(tag, _)| *tag == "panel"));
         for (tag, r) in tags.into_iter().rev() {
             if tag == "hide" {
@@ -677,7 +851,7 @@ fn fenced_code_highlighting() {
         "~~~typescript\nconst number = 1;\n~~~\n\n",
         "~~~unrecognized-language\nlet plain = \"text\";\n~~~",
     );
-    let tags = parse(src).spans;
+    let tags = parse(src, true).spans;
     for (needle, style) in [
         ("let", "code-keyword"),
         ("字", "code-string"),
@@ -704,7 +878,7 @@ fn fenced_code_highlighting() {
 #[test]
 fn fixture_code_languages() {
     let src = include_str!("../TEST.md");
-    let doc = parse(src);
+    let doc = parse(src, true);
     let languages = Parser::new(src)
         .into_offset_iter()
         .filter_map(|(event, range)| match event {

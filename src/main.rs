@@ -11,7 +11,7 @@ mod theme;
 use gtk::{gdk, glib, prelude::*};
 use rmpv::Value as V;
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     io::Write,
     path::{Path, PathBuf},
     process::{ChildStdin, Command, Stdio},
@@ -22,8 +22,20 @@ use std::{
 struct Editor(Rc<RefCell<ChildStdin>>);
 impl Editor {
     fn send(&self, name: &str, args: Vec<V>) {
+        self.write(V::Array(vec![2.into(), name.into(), V::Array(args)]));
+    }
+
+    fn check_startup_mode(&self) {
+        self.write(V::Array(vec![
+            0.into(),
+            1.into(),
+            "nvim_get_mode".into(),
+            V::Array(vec![]),
+        ]));
+    }
+
+    fn write(&self, msg: V) {
         let mut w = self.0.borrow_mut();
-        let msg = V::Array(vec![2.into(), name.into(), V::Array(args)]);
         if let Err(e) = rmpv::encode::write_value(&mut *w, &msg) {
             eprintln!("{e}")
         }
@@ -158,16 +170,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+enum LoadedPreview {
+    Prepared(String, Box<page::Prepared>),
+    Shown(String),
+}
+
 struct DocumentView {
     layout: gtk::Box,
     stack: gtk::Stack,
     footer: gtk::Label,
     buf: gtk::TextBuffer,
     view: gtk::TextView,
+    opening_view: gtk::TextView,
     label: gtk::Label,
     sizing: gtk::DrawingArea,
     preview: Rc<RefCell<page::Preview>>,
     editor: RefCell<Option<Editor>>,
+    startup_keys: RefCell<Option<Vec<String>>>,
     keymaps: PathBuf,
     px: i64,
 }
@@ -234,6 +253,13 @@ impl DocumentView {
             .hscrollbar_policy(gtk::PolicyType::External)
             .vscrollbar_policy(gtk::PolicyType::External)
             .build();
+        let opening_buf = gtk::TextBuffer::new(Some(&buf.tag_table()));
+        let opening_view = reading_view::ReadingView::new(&opening_buf).upcast::<gtk::TextView>();
+        stack.add_named(&gtk::Label::new(Some("Loading…")), Some("loading"));
+        stack.add_named(
+            &gtk::ScrolledWindow::builder().child(&opening_view).build(),
+            Some("opening"),
+        );
         stack.add_named(&grid_box, Some("source"));
         stack.add_named(&scroll, Some("page"));
         let document = Rc::new(Self {
@@ -242,10 +268,12 @@ impl DocumentView {
             footer,
             buf,
             view,
+            opening_view,
             label,
             sizing,
             preview,
             editor: RefCell::new(None),
+            startup_keys: RefCell::new(None),
             keymaps: config_file("keymaps.lua"),
             px,
         });
@@ -273,7 +301,11 @@ impl DocumentView {
                     }
                     document.buf.place_cursor(&end);
                 }
-                editor.input(&s)
+                if let Some(keys) = document.startup_keys.borrow_mut().as_mut() {
+                    keys.push(s);
+                } else {
+                    editor.input(&s);
+                }
             }
             glib::Propagation::Stop
         });
@@ -289,8 +321,10 @@ impl DocumentView {
                 return;
             };
             let margin = ((x - width * px as i32 / 2) / 2).max(16);
-            document.view.set_left_margin(margin);
-            document.view.set_right_margin(margin);
+            for view in [&document.view, &document.opening_view] {
+                view.set_left_margin(margin);
+                view.set_right_margin(margin);
+            }
             document.preview.borrow_mut().resize(x - 2 * margin);
             document.resize_editor(x, y);
         });
@@ -367,23 +401,135 @@ impl DocumentView {
                 ]),
             ],
         );
-        self.stack.set_visible_child_name("source");
+        self.stack.set_visible_child_name("loading");
         self.label.set_text("");
         self.footer.set_text("");
         self.editor.replace(Some(ed));
+        self.startup_keys.replace(Some(Vec::new()));
         if self.sizing.width() > 0 {
             self.resize_editor(self.sizing.width(), self.sizing.height());
         }
+        let opening = Rc::new(Cell::new(true));
+        let check = Rc::downgrade(self);
+        let check_opening = opening.clone();
+        glib::timeout_add_local(std::time::Duration::from_millis(250), move || {
+            if let Some(document) = check.upgrade().filter(|_| check_opening.get())
+                && let Some(editor) = document.editor.borrow().as_ref()
+            {
+                editor.check_startup_mode();
+                glib::ControlFlow::Continue
+            } else {
+                glib::ControlFlow::Break
+            }
+        });
+        let preloaded = path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
+            .then(|| self.preload(path, &opening));
         let document = self.clone();
         glib::spawn_future_local(async move {
-            document.read_messages(rx).await;
+            document.read_messages(rx, &opening, preloaded).await;
+            opening.set(false);
             document.editor.replace(None);
             on_close();
         });
         Ok(())
     }
 
-    async fn read_messages(&self, rx: async_channel::Receiver<V>) {
+    fn preload(
+        self: &Rc<Self>,
+        path: &Path,
+        opening: &Rc<Cell<bool>>,
+    ) -> async_channel::Receiver<LoadedPreview> {
+        let preload = page::Preload::start(path, self.preview.borrow().palette(), self.px as f64);
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        let document = Rc::downgrade(self);
+        let started = opening.clone();
+        let name_for_opening = name.clone();
+        glib::spawn_future_local(async move {
+            let Ok((text, prepared)) = preload.opening.recv().await else {
+                return;
+            };
+            let Some(document) = document.upgrade().filter(|_| started.get()) else {
+                return;
+            };
+            if document.stack.visible_child_name().as_deref() == Some("loading") {
+                let buffer = document.opening_view.buffer();
+                prepared.show_opening(&buffer, &text);
+                document
+                    .opening_view
+                    .scroll_to_iter(&mut buffer.start_iter(), 0., false, 0., 0.);
+                document.stack.set_visible_child_name("opening");
+                document
+                    .footer
+                    .set_text(&format!("READ    {name_for_opening}    Loading…"));
+                if std::env::var_os("NIBMD_TRACE").is_some() {
+                    eprintln!("load opening preview");
+                }
+            }
+        });
+
+        let directory = path
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .to_path_buf();
+        let document = Rc::downgrade(self);
+        let opening = opening.clone();
+        let (tx, rx) = async_channel::bounded(1);
+        glib::spawn_future_local(async move {
+            let Ok((text, prepared)) = preload.full.recv().await else {
+                return;
+            };
+            let Some(document) = document.upgrade() else {
+                return;
+            };
+            let loaded = if opening.get() {
+                document.preview.borrow_mut().apply(
+                    &document.view,
+                    &text,
+                    &directory,
+                    document.px as f64,
+                    prepared,
+                );
+                document
+                    .view
+                    .scroll_to_iter(&mut document.buf.start_iter(), 0., false, 0., 0.);
+                document.stack.set_visible_child_name("page");
+                document
+                    .footer
+                    .set_text(&format!("READ    {name}    Starting editor…"));
+                if std::env::var_os("NIBMD_TRACE").is_some() {
+                    eprintln!("load full preview");
+                }
+                LoadedPreview::Shown(text)
+            } else {
+                LoadedPreview::Prepared(text, Box::new(prepared))
+            };
+            let _ = tx.try_send(loaded);
+        });
+        rx
+    }
+
+    fn release_startup_keys(&self) {
+        if let Some(keys) = self.startup_keys.take()
+            && let Some(editor) = self.editor.borrow().as_ref()
+        {
+            for key in keys {
+                editor.input(&key);
+            }
+        }
+    }
+
+    async fn read_messages(
+        &self,
+        rx: async_channel::Receiver<V>,
+        opening: &Cell<bool>,
+        mut preloaded: Option<async_channel::Receiver<LoadedPreview>>,
+    ) {
         let Self {
             label,
             stack,
@@ -395,12 +541,31 @@ impl DocumentView {
             ..
         } = self;
         let mut grid = grid::Grid::default();
-        let mut reading = false;
         while let Ok(msg) = rx.recv().await {
+            if msg[0].as_u64() == Some(1) {
+                if opening.get()
+                    && msg[3]["mode"]
+                        .as_str()
+                        .is_some_and(|mode| mode.starts_with(['r', 'c']))
+                {
+                    // Neovim can ask for input before VimEnter, such as for swap recovery.
+                    opening.set(false);
+                    label.set_markup(&grid.markup());
+                    stack.set_visible_child_name("source");
+                    footer.set_text("Neovim is waiting for input");
+                    self.startup_keys.take();
+                    if std::env::var_os("NIBMD_TRACE").is_some() {
+                        eprintln!("load startup prompt");
+                    }
+                }
+                continue;
+            }
             let a = &msg[2];
             match msg[1].as_str() {
                 Some("redraw") => {
-                    if grid.update(a.as_array().unwrap()) && !reading {
+                    if grid.update(a.as_array().unwrap())
+                        && stack.visible_child_name().as_deref() == Some("source")
+                    {
                         label.set_markup(&grid.markup())
                     }
                 }
@@ -410,7 +575,9 @@ impl DocumentView {
                     }
                 }
                 Some("nibmd") => {
-                    reading = a[0].as_bool() == Some(true);
+                    opening.set(false);
+                    self.release_startup_keys();
+                    let reading = a[0].as_bool() == Some(true);
                     let row = a[2].as_i64().unwrap() as i32 - 1;
                     let col = a[3].as_i64().unwrap() as i32;
                     if reading {
@@ -418,9 +585,27 @@ impl DocumentView {
                             let path = std::path::Path::new(a[7].as_str().unwrap_or(""));
                             let directory =
                                 path.parent().unwrap_or_else(|| std::path::Path::new("."));
-                            preview
-                                .borrow_mut()
-                                .render(view, text, directory, *px as f64);
+                            let loaded = match preloaded.take() {
+                                Some(preloaded) => preloaded.recv().await.ok(),
+                                None => None,
+                            };
+                            let prepared = match loaded {
+                                Some(LoadedPreview::Shown(source)) if source == text => None,
+                                Some(LoadedPreview::Prepared(source, prepared))
+                                    if source == text =>
+                                {
+                                    Some(*prepared)
+                                }
+                                _ => {
+                                    let palette = preview.borrow().palette();
+                                    page::prepare(text, palette, *px as f64).await
+                                }
+                            };
+                            if let Some(prepared) = prepared {
+                                preview
+                                    .borrow_mut()
+                                    .apply(view, text, directory, *px as f64, prepared);
+                            }
                         }
                         let mut preview = preview.borrow_mut();
                         buf.remove_tag_by_name("visual", &buf.start_iter(), &buf.end_iter());

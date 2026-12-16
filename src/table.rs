@@ -76,7 +76,12 @@ pub struct Tables {
 }
 
 impl Tables {
-    pub fn render(&mut self, view: &gtk::TextView, tables: Vec<Table>, offsets: &[i32]) {
+    pub fn render(
+        &mut self,
+        view: &gtk::TextView,
+        tables: Vec<Table>,
+        offset: impl Fn(usize) -> i32,
+    ) {
         self.rows.clear();
         self.separators.clear();
         self.selected = None;
@@ -85,7 +90,7 @@ impl Tables {
         // Inserting anchors from the end keeps the source offsets valid.
         for table in tables.into_iter().rev() {
             for (index, row) in table.rows.into_iter().enumerate().rev() {
-                let mut start = buffer.iter_at_offset(offsets[row.start]);
+                let mut start = buffer.iter_at_offset(offset(row.start));
                 start.set_line_offset(0);
                 let line = start.line();
                 if index == 0 {
