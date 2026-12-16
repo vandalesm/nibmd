@@ -6,20 +6,13 @@ NibMD is a keyboard-first Markdown editor for Linux. It opens documents in a for
 
 You need stable Rust with Cargo, GTK4 development libraries, pkg-config, and Neovim 0.12 or newer on PATH. On Arch, the relevant packages are `rust`, `gtk4`, `pkgconf`, and `neovim`.
 
-From the project directory:
+From the project directory, install NibMD and register it in your app menu:
 
 ```sh
-cargo install --path . --locked --root "$HOME/.local"
-nibmd notes.md
+sh install.sh
 ```
 
-Add `$HOME/.local/bin` to your PATH if your shell does not already include it. If you use mise to manage Rust, prefix the Cargo command with `mise exec rust@stable --`.
-
-For a desktop launcher, install the included entry:
-
-```sh
-install -Dm644 share/nibmd.desktop "${XDG_DATA_HOME:-$HOME/.local/share}/applications/nibmd.desktop"
-```
+Search for **NibMD** in your app menu. To run `nibmd notes.md` from a terminal, add `$HOME/.local/bin` to your PATH if needed.
 
 ## First edit
 
