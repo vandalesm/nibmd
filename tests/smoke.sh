@@ -19,7 +19,23 @@ sleep 2
 send(){ nvim --server "$tmp/socket" --remote-send "$1"; sleep .25; }
 state(){ tail -1 "$tmp/trace" | grep -Fx "$1"; }
 state 'NORMAL preview=true'
-for key in i o v : a R c / "<C-v>"; do
+send '0wve'
+state 'VISUAL preview=true'
+send 'y'
+state 'NORMAL preview=true'
+grep -Fx 'copied 5 bytes' "$tmp/trace"
+send 'V'
+state 'VISUAL preview=true'
+send 'y'
+grep -Fx 'copied 8 bytes' "$tmp/trace"
+send '<C-v>jj'
+state 'VISUAL preview=true'
+send '<Esc>'
+state 'NORMAL preview=true'
+send 'y'
+send 'y'
+grep -Fx 'copied 22 bytes' "$tmp/trace"
+for key in i o : a R c /; do
   send "$key"
   state 'NORMAL preview=false'
   send '<Esc>'

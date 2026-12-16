@@ -11,12 +11,33 @@ end
 
 local last_buf, last_tick
 local source, reading = false, false
+local function visual(mode)
+  return mode == "v" or mode == "V" or mode == vim.keycode("<C-v>")
+end
+
+local function selection(mode)
+  if not visual(mode) then return false end
+  local spans = {}
+  for _, pair in ipairs(vim.fn.getregionpos(vim.fn.getpos("v"), vim.fn.getpos("."), {type=mode})) do
+    local first, last = pair[1], pair[2]
+    if last[3] > 0 then
+      -- getregionpos ends on the last byte. GTK needs a character boundary.
+      local col = last[3]
+      col = col + vim.str_utf_start(vim.fn.getline(last[2]), col)
+      spans[#spans+1] = {first[2]-1, first[3]-1, col-1}
+    end
+  end
+  return spans
+end
+
 local function update()
   local buf = api.nvim_get_current_buf()
   local mode = api.nvim_get_mode().mode
   local pos = api.nvim_win_get_cursor(0)
   local text = false
-  local preview = not source and mode == "n" and vim.bo.filetype == "markdown"
+  local yank = mode:sub(1, 2) == "no" and vim.v.operator == "y"
+  local preview = not source and (mode == "n" or visual(mode) or yank)
+    and vim.bo.filetype == "markdown"
     and api.nvim_win_get_config(0).relative == ""
   -- LazyVim notifications can stay open long after leaving INSERT.
   for _, win in ipairs(api.nvim_tabpage_list_wins(0)) do
@@ -33,7 +54,7 @@ local function update()
     end
   end
   vim.rpcnotify(1, "nibmd", preview, mode, pos[1], pos[2], text,
-    vim.fn.expand("%:t"), vim.bo.modified, api.nvim_buf_get_name(buf))
+    vim.fn.expand("%:t"), vim.bo.modified, api.nvim_buf_get_name(buf), preview and selection(mode))
 end
 -- Show Neovim's confirmation prompt even when closing from READ.
 api.nvim_create_user_command("NibClose", function()
@@ -50,10 +71,10 @@ local function start()
   -- Consume the entry key before Neovim can modify text or start an operator.
   -- Once in source, leave all editing and mappings to Neovim.
   local entry = {}
-  for key in ("iIaAoOsScCRrvV:/?dy!=>"):gmatch(".") do
+  for key in ("iIaAoOsScCRr:/?d!=>"):gmatch(".") do
     entry[key] = true
   end
-  for _, key in ipairs({"<C-v>", "<Insert>", "<LT>"}) do
+  for _, key in ipairs({"<Insert>", "<LT>"}) do
     entry[vim.keycode(key)] = true
   end
   vim.on_key(function(key, typed)
@@ -67,6 +88,14 @@ local function start()
       return ""
     end
   end)
+  api.nvim_create_autocmd("TextYankPost", {callback=function()
+    local event = vim.v.event
+    if reading and event.operator == "y" and (event.regname == "" or event.regname == "+") then
+      local text = table.concat(event.regcontents, "\n")
+      if event.regtype == "V" then text = text .. "\n" end
+      vim.rpcnotify(1, "nibmd_copy", text)
+    end
+  end})
   api.nvim_create_autocmd({"CursorMoved","CursorMovedI","ModeChanged","BufEnter",
     "TextChanged","BufModifiedSet","WinEnter","WinClosed","WinNew","BufWritePost"},
     {callback=function() vim.schedule(update) end})

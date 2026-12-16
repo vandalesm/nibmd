@@ -121,6 +121,8 @@ fn apply(
         ("panel", "paragraph-background", &muted),
         ("footnote", "foreground", &secondary),
         ("link", "foreground", &link),
+        ("visual", "background", &link),
+        ("visual", "foreground", &bg),
         ("cursor", "background", &fg),
         ("cursor", "foreground", &bg),
     ] {

@@ -461,6 +461,7 @@ pub fn make() -> TextBuffer {
     for (name, _, _, _) in crate::highlight::COLORS {
         b.create_tag(Some(name), &[]);
     }
+    b.create_tag(Some("visual"), &[]);
     b.create_tag(Some("cursor"), &[]);
     b
 }
@@ -556,6 +557,15 @@ impl Preview {
             document.replacements,
             &widths,
         );
+    }
+
+    pub fn highlight_selection(&mut self, buffer: &TextBuffer, row: i32, first: i32, last: i32) {
+        if let Some((start, _)) = self.cursor(buffer, row, first)
+            && let Some((mut end, _)) = self.cursor(buffer, row, last)
+        {
+            end.forward_char();
+            buffer.apply_tag_by_name("visual", &start, &end);
+        }
     }
 
     pub fn cursor(
@@ -844,6 +854,7 @@ fn guide_preview() {
     let src = include_str!("../TEST.md");
     window.set_child(None::<&gtk::Widget>);
     let scroll = gtk::ScrolledWindow::builder().child(&view).build();
+    crate::reading_view::enable_selection(&scroll, &view);
     window.set_child(Some(&scroll));
     view.set_left_margin(16);
     view.set_right_margin(16);
@@ -862,6 +873,22 @@ fn guide_preview() {
     assert_eq!(bounds.width(), 208.);
     assert!(view.iter_location(&position).height() > 0);
 
+    assert!(!view.can_target());
+    assert_eq!(
+        scroll.pick(100., 100., gtk::PickFlags::DEFAULT).unwrap(),
+        scroll
+    );
+    for row in 0..b.line_count() {
+        let (top, height) = view.line_yrange(&b.iter_at_line(row).unwrap());
+        for y in (top..top + height).step_by(12) {
+            for x in (0..240).step_by(20) {
+                let (wx, wy) = view.buffer_to_window_coords(gtk::TextWindowType::Widget, x, y);
+                let iter = crate::reading_view::pointer_iter(&view, wx.into(), wy.into());
+                b.select_range(&iter, &b.start_iter());
+            }
+        }
+    }
+    b.place_cursor(&b.start_iter());
     let mut cursor_at = |needle| {
         let before = &src[..src.find(needle).unwrap()];
         let row = before.bytes().filter(|&byte| byte == b'\n').count() as i32;
@@ -950,6 +977,51 @@ fn guide_preview() {
     assert_eq!(diagram.child_anchor().unwrap(), anchor);
     assert_eq!(anchor.widgets()[0], widget);
 
+    preview.render(&view, "A **Café**!", Path::new("."), 18.);
+    preview.highlight_selection(&b, 0, 4, 7);
+    let visual = b.tag_table().lookup("visual").unwrap();
+    for offset in 0..b.char_count() {
+        assert_eq!(
+            b.iter_at_offset(offset).has_tag(&visual),
+            (4..8).contains(&offset)
+        );
+    }
+    settle_layout();
+    let hit = |offset| {
+        let (rect, _) = view.cursor_locations(Some(&b.iter_at_offset(offset)));
+        let (x, y) = view.buffer_to_window_coords(
+            gtk::TextWindowType::Widget,
+            rect.x(),
+            rect.y() + rect.height() / 2,
+        );
+        crate::reading_view::pointer_iter(&view, x.into(), y.into())
+    };
+    b.select_range(&hit(4), &hit(10));
+    let (start, end) = b.selection_bounds().unwrap();
+    assert_eq!(b.text(&start, &end, false), "Café");
+    b.select_range(&b.start_iter(), &b.end_iter());
+    let (start, end) = b.selection_bounds().unwrap();
+    view.clipboard().set_text(&b.text(&start, &end, false));
+    let copied = gtk::glib::MainContext::default()
+        .block_on(view.clipboard().read_text_future())
+        .unwrap()
+        .unwrap();
+    assert_eq!(copied, "A Café!");
+
+    preview.render(
+        &view,
+        "# Café\n\nBring **two** lenses.",
+        Path::new("."),
+        18.,
+    );
+    settle_layout();
+    for line in [0, 2] {
+        let start = b.iter_at_line(line).unwrap();
+        let (top, h) = view.line_yrange(&start);
+        let (x, y) = view.buffer_to_window_coords(gtk::TextWindowType::Widget, 500, top + h / 2);
+        let end = crate::reading_view::pointer_iter(&view, x.into(), y.into());
+        assert!(end.ends_line(), "{:?}", b.text(&start, &end, false));
+    }
     let nested = "- | Name | Value |\n  | --- | --- |\n  | Café | 1 |";
     preview.render(&view, nested, Path::new("."), 18.);
     let (header, _) = preview.cursor(&b, 0, 0).unwrap();

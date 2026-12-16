@@ -88,3 +88,63 @@ impl ReadingView {
             .build()
     }
 }
+
+// GTK 4.24 can abort in gtk_text_iter_set_visible_line_index when its
+// pointer hit test crosses invisible Markdown. Use the inverse mapping
+// (buffer position to rectangle) and keep pointer events off the TextView.
+pub fn enable_selection(scroll: &gtk::ScrolledWindow, view: &gtk::TextView) {
+    view.set_can_target(false);
+    scroll.set_cursor_from_name(Some("text"));
+    let drag = gtk::GestureDrag::new();
+    let page = view.clone();
+    drag.connect_drag_begin(move |_, x, y| {
+        page.buffer().place_cursor(&pointer_iter(&page, x, y));
+    });
+    let page = view.clone();
+    drag.connect_drag_update(move |drag, dx, dy| {
+        if let Some((x, y)) = drag.start_point() {
+            let buf = page.buffer();
+            let anchor = buf.iter_at_mark(&buf.selection_bound());
+            let end = pointer_iter(&page, x + dx, y + dy);
+            buf.select_range(&end, &anchor);
+        }
+    });
+    scroll.add_controller(drag);
+}
+
+pub(crate) fn pointer_iter(view: &gtk::TextView, x: f64, y: f64) -> gtk::TextIter {
+    let (x, y) = view.window_to_buffer_coords(gtk::TextWindowType::Widget, x as i32, y as i32);
+    let (mut pos, _) = view.line_at_y(y);
+    let hidden = view.buffer().tag_table().lookup("hide").unwrap();
+    let mut best = pos;
+    let mut distance = (i32::MAX, i32::MAX);
+    loop {
+        if !pos.ends_line() && pos.has_tag(&hidden) {
+            let line = pos.line();
+            pos.forward_to_tag_toggle(Some(&hidden));
+            if pos.line() != line {
+                break;
+            }
+            continue;
+        }
+        // Cursor locations account for hidden bytes before this position.
+        // iter_location can instead return a rectangle shifted by those bytes.
+        let (caret, _) = view.cursor_locations(Some(&pos));
+        let vertical = (caret.y() - y)
+            .max(y - caret.y() - caret.height() + 1)
+            .max(0);
+        if caret.y() > y && vertical > distance.0 {
+            break;
+        }
+        let d = (vertical, (x - caret.x()).abs());
+        if d < distance {
+            best = pos;
+            distance = d;
+        }
+        if distance == (0, 0) || pos.ends_line() {
+            break;
+        }
+        pos.forward_cursor_position();
+    }
+    best
+}

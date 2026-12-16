@@ -75,6 +75,13 @@ fn key(k: gdk::Key, m: gdk::ModifierType) -> Option<String> {
     ))
 }
 
+fn copy_text(clipboard: &gdk::Clipboard, text: &str) {
+    clipboard.set_text(text);
+    if std::env::var_os("NIBMD_TRACE").is_some() {
+        eprintln!("copied {} bytes", text.len());
+    }
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let file = std::env::args_os()
         .nth(1)
@@ -135,6 +142,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     let view = reading_view::ReadingView::new(&buf).upcast::<gtk::TextView>();
     let scroll = gtk::ScrolledWindow::builder().child(&view).build();
+    crate::reading_view::enable_selection(&scroll, &view);
     let label = gtk::Label::builder()
         .name("grid")
         .xalign(0.)
@@ -191,8 +199,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let keyboard = gtk::EventControllerKey::new();
     keyboard.set_propagation_phase(gtk::PropagationPhase::Capture);
     let input = ed.clone();
+    let mouse = buf.clone();
+    let pages = stack.clone();
     keyboard.connect_key_pressed(move |_, k, _, m| {
         if let Some(s) = key(k, m) {
+            if pages.visible_child_name().as_deref() == Some("page")
+                && let Some((start, end)) = mouse.selection_bounds()
+            {
+                if matches!(s.as_str(), "<C-c>" | "<C-C>") {
+                    copy_text(&pages.clipboard(), &mouse.text(&start, &end, false));
+                    return glib::Propagation::Stop;
+                }
+                mouse.place_cursor(&end);
+            }
             input.input(&s)
         }
         glib::Propagation::Stop
@@ -239,6 +258,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         label.set_markup(&grid.markup())
                     }
                 }
+                Some("nibmd_copy") => {
+                    if let Some(text) = a[0].as_str() {
+                        copy_text(&view.clipboard(), text);
+                    }
+                }
                 Some("nibmd") => {
                     reading = a[0].as_bool() == Some(true);
                     let row = a[2].as_i64().unwrap() as i32 - 1;
@@ -252,10 +276,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                                 .borrow_mut()
                                 .render(&view, text, directory, px as f64);
                         }
+                        let mut preview = preview.borrow_mut();
+                        buf.remove_tag_by_name("visual", &buf.start_iter(), &buf.end_iter());
+                        if let Some(spans) = a[8].as_array() {
+                            for span in spans {
+                                let [line, first, last] =
+                                    [0, 1, 2].map(|i: usize| span[i].as_i64().unwrap() as i32);
+                                preview.highlight_selection(&buf, line, first, last);
+                            }
+                        }
                         buf.remove_tag_by_name("cursor", &buf.start_iter(), &buf.end_iter());
-                        if let Some((mut pos, show_text_cursor)) =
-                            preview.borrow_mut().cursor(&buf, row, col)
-                        {
+                        if let Some((mut pos, show_text_cursor)) = preview.cursor(&buf, row, col) {
                             if show_text_cursor {
                                 let hidden = buf.tag_table().lookup("hide").unwrap();
                                 if pos.has_tag(&hidden) {
@@ -291,7 +322,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     footer.set_text(&format!(
                         "{}    {}{}    {}:{}",
-                        if reading { "READ" } else { mode },
+                        if reading && mode == "VISUAL" {
+                            "READ VISUAL"
+                        } else if reading {
+                            "READ"
+                        } else {
+                            mode
+                        },
                         a[5].as_str().unwrap_or(""),
                         if a[6].as_bool() == Some(true) {
                             "  ●"

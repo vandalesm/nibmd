@@ -19,14 +19,23 @@ The footer shows the current mode, filename, cursor position, and a dot when the
 | --- | --- | --- |
 | READ | `j` / `k`, `h` / `l`, `w` / `b` | Move by line, character, or word. Arrow keys work too. |
 | READ | `gg` / `G` | Go to the start or end of the document. |
+| READ | `v`, `V`, Ctrl+V | Start character, line, or block selection in the reading view. |
+| READ VISUAL | `y` / Esc | Copy the selection or cancel it and return to READ. |
+| READ | `yy` | Copy the current Markdown line. |
 | READ | `i` | Open the Markdown source in Normal mode. |
 | Source Normal | `i` | Enter Insert mode and start typing. |
-| Insert or Visual | Esc | Return to source Normal mode. |
+| Source Insert or Visual | Esc | Return to source Normal mode. |
 | Source Normal | Esc | Return to READ in a single Markdown window. |
 | Source Normal | `yy`, `p`, `u` | Copy a line, paste, or undo. |
 | Source Normal | `v`, `V`, Ctrl+V | Select by character, line, or block. |
 
-In READ, the first editing key opens the source and is consumed. This applies to keys such as `a`, `o`, `v`, `d`, `y`, `/`, and `:`. For example, press `/` twice from READ to start a search, or press it once from source Normal. Your Neovim mappings may change what a key does in source mode.
+In READ, the first editing key opens the source and is consumed. This applies to keys such as `a`, `o`, `d`, `/`, and `:`. For example, press `/` twice from READ to start a search, or press it once from source Normal. Your Neovim mappings may change what a key does in source mode.
+
+## Copy in READ
+
+Press `viwy` to copy the word under the cursor, or `Vjy` to copy two lines. These use Neovim’s Visual mode and your configured mappings. The system clipboard and Neovim register receive the Markdown, including hidden formatting. Other Visual commands can edit the buffer.
+
+To copy displayed text without hidden Markdown, drag across the text and press Ctrl+C. Embedded widgets such as tables and diagrams are skipped.
 
 ## Save and close
 
@@ -83,7 +92,7 @@ Beginning-of-file frontmatter appears in a syntax-highlighted block. Use `---` f
 
 - **The app does not launch.** In a desktop terminal, run `nvim --version` and verify that it is at least 0.12. Run `nibmd notes.md` from the same terminal to see startup errors.
 - **The footer stays in source mode.** READ requires a Markdown buffer in Normal mode with one regular window. Close other splits or check the filetype with `:set filetype?`.
-- **Copying stays inside Neovim.** `yy` and `p` use Neovim's registers. Where a clipboard provider is available, use `"+yy` to copy to the system clipboard and `"+p` to paste from it.
+- **Copying in source mode stays inside Neovim.** `yy` and `p` use Neovim's registers. Where a clipboard provider is available, use `"+yy` to copy to the system clipboard and `"+p` to paste from it.
 - **A diagram or equation appears as source.** Check its Mermaid or LaTeX syntax. The preview shows the source when the renderer cannot display it.
 - **Source mode has limited mouse editing, input method composition, and grid styling.**
 
