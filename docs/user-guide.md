@@ -23,6 +23,14 @@ nibmd --search "meeting notes" "$HOME/Documents"
 
 Search matches a case-insensitive substring in the relative path. The browser uses the same theme palette as READ.
 
+Listing and search skip subdirectories whose names start with a dot. Dot-prefixed Markdown files in scanned directories still appear, and you can browse a hidden directory directly by passing its path.
+
+Use `--include-hidden` to include hidden subdirectories for one launch. To include them by default, create `${XDG_CONFIG_HOME:-$HOME/.config}/nibmd/config.toml` with this setting.
+
+```toml
+include_hidden = true
+```
+
 | Keys | Action |
 | --- | --- |
 | `j` / `k` or ↓ / ↑ | Move through the results. |

@@ -96,6 +96,29 @@ fn copy_text(clipboard: &gdk::Clipboard, text: &str) {
     }
 }
 
+fn config_file(name: &str) -> PathBuf {
+    let config_home = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| glib::home_dir().join(".config"));
+    let path = config_home.join("nibmd").join(name);
+    let legacy = config_home.join("nib").join(name);
+    if !path.exists() && legacy.is_file() {
+        legacy
+    } else {
+        path
+    }
+}
+
+fn read_config(name: &str) -> toml::Table {
+    std::fs::read_to_string(config_file(name))
+        .unwrap_or_default()
+        .parse()
+        .unwrap_or_else(|e| {
+            eprintln!("{name}: {e}");
+            Default::default()
+        })
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let launch = cli::parse(std::env::args_os().skip(1))?;
     if matches!(launch, cli::Launch::Help) {
@@ -129,8 +152,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let quit = run.clone();
             document.open(&path, false, move || quit.quit())?;
         }
-        cli::Launch::Browse { root, depth, query } => {
-            let browser = browser::Browser::new(&root, depth, &query)?;
+        cli::Launch::Browse {
+            root,
+            depth,
+            query,
+            include_hidden,
+        } => {
+            let include_hidden = include_hidden
+                || read_config("config.toml")
+                    .get("include_hidden")
+                    .and_then(toml::Value::as_bool)
+                    .unwrap_or_default();
+            let browser = browser::Browser::new(&root, depth, &query, include_hidden)?;
             pages.add_named(&browser.layout, Some("browser"));
             pages.set_visible_child_name("browser");
             let list = browser.list.downgrade();
@@ -193,25 +226,7 @@ struct DocumentView {
 
 impl DocumentView {
     fn new(win: &gtk::Window) -> (Rc<Self>, Vec<gtk::gio::FileMonitor>) {
-        let config_home = std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| glib::home_dir().join(".config"));
-        let config_file = |name: &str| {
-            let path = config_home.join("nibmd").join(name);
-            let legacy = config_home.join("nib").join(name);
-            if !path.exists() && legacy.is_file() {
-                legacy
-            } else {
-                path
-            }
-        };
-        let style = std::fs::read_to_string(config_file("style.toml"))
-            .unwrap_or_default()
-            .parse::<toml::Table>()
-            .unwrap_or_else(|e| {
-                eprintln!("{e}");
-                Default::default()
-            });
+        let style = read_config("style.toml");
         let px = style
             .get("body_px")
             .and_then(|v| v.as_integer())

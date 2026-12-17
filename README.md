@@ -20,9 +20,11 @@ Run `nibmd` to browse the current directory, or pass a directory such as `nibmd 
 
 ```sh
 nibmd --list --depth 1 ~/Documents
-nibmd --search "meeting notes" ~/Documents
+nibmd --search "meeting notes" --include-hidden ~/Documents
 nibmd notes.md
 ```
+
+Listing and search skip hidden subdirectories by default. Use `--include-hidden` for one launch or set `include_hidden = true` in `${XDG_CONFIG_HOME:-$HOME/.config}/nibmd/config.toml` to include them by default.
 
 ## First edit
 

@@ -12,7 +12,11 @@ struct MarkdownFile {
     search_text: String,
 }
 
-fn markdown_files(root: &Path, max_depth: usize) -> io::Result<Vec<MarkdownFile>> {
+fn markdown_files(
+    root: &Path,
+    max_depth: usize,
+    include_hidden: bool,
+) -> io::Result<Vec<MarkdownFile>> {
     let mut files = Vec::new();
     let mut directories = vec![(root.to_path_buf(), 0)];
     while let Some((directory, depth)) = directories.pop() {
@@ -29,8 +33,13 @@ fn markdown_files(root: &Path, max_depth: usize) -> io::Result<Vec<MarkdownFile>
                 let entry = entry?;
                 let path = entry.path();
                 let kind = entry.file_type()?;
-                if kind.is_dir() && depth < max_depth {
-                    directories.push((path, depth + 1));
+                if kind.is_dir() {
+                    if depth < max_depth
+                        && (include_hidden
+                            || !entry.file_name().as_encoded_bytes().starts_with(b"."))
+                    {
+                        directories.push((path, depth + 1));
+                    }
                 } else if path
                     .extension()
                     .is_some_and(|ext| ext.eq_ignore_ascii_case("md"))
@@ -89,14 +98,14 @@ pub struct Browser {
 }
 
 impl Browser {
-    pub fn new(root: &Path, depth: usize, query: &str) -> io::Result<Self> {
+    pub fn new(root: &Path, depth: usize, query: &str, include_hidden: bool) -> io::Result<Self> {
         let root = root.canonicalize().map_err(|error| {
             io::Error::new(
                 error.kind(),
                 format!("Could not open {}: {error}", root.display()),
             )
         })?;
-        let files = markdown_files(&root, depth).map_err(|error| {
+        let files = markdown_files(&root, depth, include_hidden).map_err(|error| {
             io::Error::new(
                 error.kind(),
                 format!("Could not scan {}: {error}", root.display()),
@@ -331,8 +340,13 @@ mod tests {
         let root = temp.as_path();
         let result = (|| {
             fs::create_dir_all(root.join("a/b/c/d/e/f"))?;
+            fs::create_dir_all(root.join(".archive"))?;
+            fs::create_dir_all(root.join("a/.drafts"))?;
             for file in [
                 "z.md",
+                ".local.md",
+                ".archive/old.md",
+                "a/.drafts/plan.md",
                 "a/one.MD",
                 "a/b/two.md",
                 "a/b/c/three.md",
@@ -344,16 +358,29 @@ mod tests {
                 fs::write(root.join(file), "")?;
             }
             std::os::unix::fs::symlink(root, root.join("a/loop"))?;
-            let listed = |depth| -> io::Result<Vec<_>> {
-                Ok(markdown_files(root, depth)?
+            let listed = |root: &Path, depth, include_hidden| -> io::Result<Vec<_>> {
+                Ok(markdown_files(root, depth, include_hidden)?
                     .into_iter()
                     .map(|f| f.relative)
                     .collect())
             };
-            assert_eq!(listed(0)?, ["z.md"]);
+            assert_eq!(listed(root, 0, true)?, [".local.md", "z.md"]);
+            assert_eq!(listed(&root.join(".archive"), 5, false)?, ["old.md"]);
             assert_eq!(
-                listed(5)?,
+                listed(root, 2, true)?,
                 [
+                    ".archive/old.md",
+                    ".local.md",
+                    "a/.drafts/plan.md",
+                    "a/b/two.md",
+                    "a/one.MD",
+                    "z.md"
+                ]
+            );
+            assert_eq!(
+                listed(root, 5, false)?,
+                [
+                    ".local.md",
                     "a/b/c/d/e/five.md",
                     "a/b/c/d/four.md",
                     "a/b/c/three.md",
